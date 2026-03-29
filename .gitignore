@@ -1,0 +1,43 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Dependencies & build output
+node_modules
+dist
+dist-ssr
+*.local
+
+# Vite cache (including renamed backups)
+.vite
+.vite_old*
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+**/.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment variables - NEVER commit this
+.env
+.env.local
+.env.production
+
+# Large raw/source design assets (not needed for the app to run)
+design-assets/
+src/components/_deprecated/
+src/assets/_deprecated/
+
+# Empty leftover directories
+World/

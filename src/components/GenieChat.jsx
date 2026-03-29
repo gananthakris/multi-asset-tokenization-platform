@@ -1,0 +1,172 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+
+function buildInitialMessage(asset) {
+  if (asset.genieGreeting) {
+    return `${asset.genieGreeting} You are standing at ${asset.worldStopLabel}, and I can explain my story, value, and token model from here.`;
+  }
+
+  return `Hi. I am the ${asset.name}, and you found me at ${asset.worldStopLabel}. Ask me anything about my story, value, or ownership model.`;
+}
+
+function GenieChat({ asset, onClose }) {
+  const initialMessage = useMemo(() => buildInitialMessage(asset), [asset]);
+  const [messages, setMessages] = useState([
+    { role: "assistant", text: initialMessage },
+  ]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const chatRef = useRef(null);
+  const aiRef = useRef(null);
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    setMessages([{ role: "assistant", text: initialMessage }]);
+    chatRef.current = null;
+  }, [asset.id, initialMessage]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  const sendMessage = async () => {
+    if (!input.trim() || loading) {
+      return;
+    }
+
+    const userText = input.trim();
+    setInput("");
+    setMessages((previousMessages) => [
+      ...previousMessages,
+      { role: "user", text: userText },
+    ]);
+    setLoading(true);
+
+    try {
+      if (!aiRef.current) {
+        const { GoogleGenerativeAI } = await import("@google/generative-ai");
+        aiRef.current = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      }
+
+      if (!chatRef.current) {
+        const model = aiRef.current.getGenerativeModel({ model: "gemini-2.5-flash" });
+        chatRef.current = model.startChat({
+          history: [
+            {
+              role: "user",
+              parts: [{ text: asset.genieContext }],
+            },
+            {
+              role: "model",
+              parts: [
+                {
+                  text: `Understood. I am now the ${asset.name} speaking from the ${asset.worldStopLabel} stop in the beach world, and I will explain my value clearly and engagingly.`,
+                },
+              ],
+            },
+          ],
+        });
+      }
+
+      const result = await chatRef.current.sendMessage(userText);
+      const responseText = result.response.text();
+
+      setMessages((previousMessages) => [
+        ...previousMessages,
+        { role: "assistant", text: responseText },
+      ]);
+    } catch (error) {
+      console.error("Genie connection failed", error);
+      setMessages((previousMessages) => [
+        ...previousMessages,
+        {
+          role: "assistant",
+          text: "I could not reach Genie right now. Check the Gemini API key and try again.",
+        },
+      ]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendMessage();
+    }
+  };
+
+  return (
+    <div className="genie-panel" style={{ "--accent": asset.color }}>
+      <div className="genie-header">
+        <div className="genie-avatar-icon" style={{ "--accent": asset.color }}>
+          <svg width="40" height="48" viewBox="0 0 40 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <ellipse cx="20" cy="42" rx="6" ry="4" fill={asset.color} fillOpacity="0.14" />
+            <ellipse cx="20" cy="37" rx="8" ry="9" fill="#15314C" fillOpacity="0.92" />
+            <circle cx="20" cy="18" r="8" fill="#1D4E63" />
+            <path d="M14 12C16 8 24 8 26 12" stroke="#FFE6B2" strokeWidth="1.5" strokeLinecap="round" />
+            <circle cx="17.2" cy="18" r="1.3" fill="#E0F7FF" />
+            <circle cx="22.8" cy="18" r="1.3" fill="#E0F7FF" />
+            <path d="M17 22.5C18.5 24 21.5 24 23 22.5" stroke="#9DDCF1" strokeWidth="1.2" strokeLinecap="round" />
+            <path d="M13 31.5C15 29.5 17.5 28.5 20 28.5C22.5 28.5 25 29.5 27 31.5" stroke="#4FB8D9" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </div>
+
+        <div className="genie-header__text">
+          <h2>{asset.name}</h2>
+          <span className="genie-subtitle">{asset.worldStopLabel} · Gemini AI</span>
+        </div>
+
+        <button type="button" className="close-btn" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+
+      <div className="genie-context">
+        <img className="genie-context__image" src={asset.hologramImage} alt={asset.name} />
+        <span className="panel-eyebrow">{asset.worldStopId}</span>
+        <p>{asset.worldTeaser}</p>
+      </div>
+
+      <div className="genie-messages">
+        {messages.map((message, index) => (
+          <div key={`${message.role}-${index}`} className={`message ${message.role}`}>
+            {message.role === "assistant" && (
+              <span className="msg-avatar" style={{ color: asset.color }}>◈</span>
+            )}
+            <div className="msg-bubble">{message.text}</div>
+          </div>
+        ))}
+
+        {loading && (
+          <div className="message assistant">
+            <span className="msg-avatar" style={{ color: asset.color }}>◈</span>
+            <div className="msg-bubble typing">
+              <span />
+              <span />
+              <span />
+            </div>
+          </div>
+        )}
+
+        <div ref={messagesEndRef} />
+      </div>
+
+      <div className="genie-input-row">
+        <input
+          type="text"
+          value={input}
+          onChange={(event) => setInput(event.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder={`Ask ${asset.name} about this stop...`}
+          disabled={loading}
+        />
+
+        <button type="button" onClick={sendMessage} disabled={loading || !input.trim()}>
+          {loading ? "..." : "Send"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export default GenieChat;
