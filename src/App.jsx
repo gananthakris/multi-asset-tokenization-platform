@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState } from "react";
-import { assets } from "./assets-data";
+import { lazy, Suspense, useState, useEffect } from "react";
+import { assets as staticAssets } from "./assets-data";
 import "./App.css";
 
 const Scene3D = lazy(() => import("./components/Scene3D"));
@@ -9,7 +9,24 @@ function SceneLoadingFallback() {
 }
 
 function App() {
+  const [assets, setAssets] = useState([]);
   const [selectedAsset, setSelectedAsset] = useState(null);
+
+  useEffect(() => {
+    // Try the live API first; fall back to static data if the server isn't running.
+    fetch("/api/assets")
+      .then((r) => {
+        if (!r.ok) throw new Error("API unavailable");
+        return r.json();
+      })
+      .then((data) => setAssets(data))
+      .catch(() => {
+        console.info("[App] Backend offline — using static asset data.");
+        setAssets(staticAssets);
+      });
+  }, []);
+
+  if (!assets.length) return <SceneLoadingFallback />;
 
   return (
     <div

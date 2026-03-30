@@ -4,19 +4,50 @@ function buildInitialMessage(asset) {
   if (asset.genieGreeting) {
     return `${asset.genieGreeting} You are standing at ${asset.worldStopLabel}, and I can explain my story, value, and token model from here.`;
   }
-
   return `Hi. I am the ${asset.name}, and you found me at ${asset.worldStopLabel}. Ask me anything about my story, value, or ownership model.`;
 }
 
+// ─── SEND VIA BACKEND RAG ENDPOINT ───────────────────────────────────────────
+// Falls back to direct Gemini call if the backend is unavailable.
+async function sendViaBackend(assetId, message, history) {
+  const res = await fetch("/api/chat", {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify({ assetId, message, history }),
+  });
+  if (!res.ok) throw new Error(`Backend returned ${res.status}`);
+  return res.json(); // { reply, sources, agentTrace, grounded }
+}
+
+async function sendViaGeminiDirect(asset, message, chatRef, aiRef) {
+  if (!aiRef.current) {
+    const { GoogleGenerativeAI } = await import("@google/generative-ai");
+    aiRef.current = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+  }
+  if (!chatRef.current) {
+    const model = aiRef.current.getGenerativeModel({ model: "gemini-2.5-flash" });
+    chatRef.current = model.startChat({
+      history: [
+        { role: "user",  parts: [{ text: asset.genieContext }] },
+        { role: "model", parts: [{ text: `Understood. I am the ${asset.name} at ${asset.worldStopLabel}.` }] },
+      ],
+    });
+  }
+  const result = await chatRef.current.sendMessage(message);
+  return { reply: result.response.text(), grounded: false };
+}
+
+// ─── COMPONENT ────────────────────────────────────────────────────────────────
 function GenieChat({ asset, onClose }) {
   const initialMessage = useMemo(() => buildInitialMessage(asset), [asset]);
-  const [messages, setMessages] = useState([
-    { role: "assistant", text: initialMessage },
-  ]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-  const chatRef = useRef(null);
-  const aiRef = useRef(null);
+
+  const [messages, setMessages] = useState([{ role: "assistant", text: initialMessage }]);
+  const [input,    setInput]    = useState("");
+  const [loading,  setLoading]  = useState(false);
+
+  // Fallback refs (used only when backend is unreachable)
+  const chatRef    = useRef(null);
+  const aiRef      = useRef(null);
   const messagesEndRef = useRef(null);
 
   useEffect(() => {
@@ -29,70 +60,42 @@ function GenieChat({ asset, onClose }) {
   }, [messages]);
 
   const sendMessage = async () => {
-    if (!input.trim() || loading) {
-      return;
-    }
+    if (!input.trim() || loading) return;
 
     const userText = input.trim();
     setInput("");
-    setMessages((previousMessages) => [
-      ...previousMessages,
-      { role: "user", text: userText },
-    ]);
+    setMessages(prev => [...prev, { role: "user", text: userText }]);
     setLoading(true);
 
     try {
-      if (!aiRef.current) {
-        const { GoogleGenerativeAI } = await import("@google/generative-ai");
-        aiRef.current = new GoogleGenerativeAI(import.meta.env.VITE_GEMINI_API_KEY);
+      // Pass only user messages as history (skip the initial greeting)
+      const history = messages.filter(m => m.role === "user" || (m.role === "assistant" && m !== messages[0]));
+
+      let reply, grounded;
+
+      try {
+        // ── Primary path: RAG backend ──────────────────────────────────────────
+        ({ reply, grounded } = await sendViaBackend(asset.id, userText, history));
+      } catch {
+        // ── Fallback: direct Gemini (no backend) ──────────────────────────────
+        console.warn("[GenieChat] Backend unreachable — falling back to direct Gemini.");
+        ({ reply, grounded } = await sendViaGeminiDirect(asset, userText, chatRef, aiRef));
       }
 
-      if (!chatRef.current) {
-        const model = aiRef.current.getGenerativeModel({ model: "gemini-2.5-flash" });
-        chatRef.current = model.startChat({
-          history: [
-            {
-              role: "user",
-              parts: [{ text: asset.genieContext }],
-            },
-            {
-              role: "model",
-              parts: [
-                {
-                  text: `Understood. I am now the ${asset.name} speaking from the ${asset.worldStopLabel} stop in the beach world, and I will explain my value clearly and engagingly.`,
-                },
-              ],
-            },
-          ],
-        });
-      }
-
-      const result = await chatRef.current.sendMessage(userText);
-      const responseText = result.response.text();
-
-      setMessages((previousMessages) => [
-        ...previousMessages,
-        { role: "assistant", text: responseText },
-      ]);
-    } catch (error) {
-      console.error("Genie connection failed", error);
-      setMessages((previousMessages) => [
-        ...previousMessages,
-        {
-          role: "assistant",
-          text: "I could not reach Genie right now. Check the Gemini API key and try again.",
-        },
-      ]);
+      setMessages(prev => [...prev, { role: "assistant", text: reply, grounded }]);
+    } catch (err) {
+      console.error("[GenieChat] All inference paths failed:", err);
+      setMessages(prev => [...prev, {
+        role: "assistant",
+        text: "I couldn't reach the AI right now. Please check your connection and try again.",
+      }]);
     } finally {
       setLoading(false);
     }
   };
 
-  const handleKeyDown = (event) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      sendMessage();
-    }
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   };
 
   return (
@@ -116,9 +119,7 @@ function GenieChat({ asset, onClose }) {
           <span className="genie-subtitle">{asset.worldStopLabel} · Gemini AI</span>
         </div>
 
-        <button type="button" className="close-btn" onClick={onClose}>
-          ✕
-        </button>
+        <button type="button" className="close-btn" onClick={onClose}>✕</button>
       </div>
 
       <div className="genie-context">
@@ -128,23 +129,24 @@ function GenieChat({ asset, onClose }) {
       </div>
 
       <div className="genie-messages">
-        {messages.map((message, index) => (
-          <div key={`${message.role}-${index}`} className={`message ${message.role}`}>
-            {message.role === "assistant" && (
+        {messages.map((msg, i) => (
+          <div key={`${msg.role}-${i}`} className={`message ${msg.role}`}>
+            {msg.role === "assistant" && (
               <span className="msg-avatar" style={{ color: asset.color }}>◈</span>
             )}
-            <div className="msg-bubble">{message.text}</div>
+            <div className="msg-bubble">
+              {msg.text}
+              {msg.grounded && (
+                <span className="msg-grounded" title="Response grounded in asset registry data">⬡ grounded</span>
+              )}
+            </div>
           </div>
         ))}
 
         {loading && (
           <div className="message assistant">
             <span className="msg-avatar" style={{ color: asset.color }}>◈</span>
-            <div className="msg-bubble typing">
-              <span />
-              <span />
-              <span />
-            </div>
+            <div className="msg-bubble typing"><span /><span /><span /></div>
           </div>
         )}
 
@@ -155,12 +157,11 @@ function GenieChat({ asset, onClose }) {
         <input
           type="text"
           value={input}
-          onChange={(event) => setInput(event.target.value)}
+          onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
           placeholder={`Ask ${asset.name} about this stop...`}
           disabled={loading}
         />
-
         <button type="button" onClick={sendMessage} disabled={loading || !input.trim()}>
           {loading ? "..." : "Send"}
         </button>
