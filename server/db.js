@@ -1,13 +1,16 @@
 import Database from "better-sqlite3";
-import { createRequire } from "module";
 import { fileURLToPath } from "url";
 import path from "path";
+import os from "os";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const dbPath = path.join(__dirname, "assets.db");
+
+// Store DB in the system temp dir so SQLite has full write permissions.
+// For production (Railway/Render) this resolves to /tmp on the server.
+const dbPath = process.env.DB_PATH || path.join(os.tmpdir(), "multi-asset-platform.db");
 
 const db = new Database(dbPath);
-db.pragma("journal_mode = WAL");
+db.pragma("journal_mode = MEMORY"); // avoids WAL file permission issues on mounted volumes
 
 // ─── SCHEMA ───────────────────────────────────────────────────────────────────
 db.exec(`
