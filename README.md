@@ -1,6 +1,6 @@
 # Multi-Asset Tokenization Platform
 
-A full-stack AI-powered platform for exploring tokenized real-world assets (RWA). Users walk through an immersive 3D world, click on assets, and talk to them directly — powered by a RAG (Retrieval-Augmented Generation) AI backend that grounds every answer in live structured data.
+A full-stack AI-powered platform for exploring tokenized real-world assets (RWA). Users walk through an immersive 3D world, click on assets, and talk to them directly —> powered by a RAG (Retrieval-Augmented Generation) AI backend that grounds every answer in live structured data.
 
 ---
 
