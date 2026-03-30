@@ -1,93 +1,176 @@
-# Multi Asset Beach World
+# Multi-Asset Tokenization Platform
 
-This app is a desktop-first Vite + React + Three.js experience that turns a multi-asset demo into a single explorable beach world.
+A full-stack AI-powered platform for exploring tokenized real-world assets (RWA). Users walk through an immersive 3D world, click on assets, and talk to them directly — powered by a RAG (Retrieval-Augmented Generation) AI backend that grounds every answer in live structured data.
 
-## What it does
+---
 
-- Loads the beach environment from `.spz` Gaussian splat scans.
-- Uses the lightweight splat first, then upgrades to the main high-detail scan on fine-pointer desktop devices.
-- Falls back to the panoramic beach background if the splat world fails.
-- Places four existing asset stories into the environment as in-world stops:
-  - Lantern Path
-  - Villa Porch
-  - Lounge Cluster
-  - Shoreline View
-- Opens a Genie panel for each stop using Gemini via `VITE_GEMINI_API_KEY`.
+## Architecture
 
-## World assets
+```
+┌─────────────────────────────────────────────────────────┐
+│  Experience Layer  (React 19 + Three.js / R3F)          │
+│  3D world · holographic hotspots · in-world chat panel  │
+└────────────────────────┬────────────────────────────────┘
+                         │ /api/*
+┌────────────────────────▼────────────────────────────────┐
+│  Asset Intelligence API  (Node.js + Express)            │
+│  GET /api/assets · GET /api/assets/:id/twin             │
+│  POST /api/chat  ← RAG engine                           │
+└──────────┬──────────────────────────┬───────────────────┘
+           │                          │
+    ┌──────▼──────┐           ┌───────▼───────────┐
+    │  Asset      │           │  AI Agent Layer   │
+    │  Registry   │           │                   │
+    │  (SQLite)   │──────────▶│  1. Retrieve      │
+    │             │           │  2. Build context │
+    │  assets     │           │  3. Augment prompt│
+    │  tokens     │           │  4. Gemini reasons│
+    │  transactions│          │  5. Cite sources  │
+    └─────────────┘           └───────────────────┘
+```
 
-Stable public world files:
+### How the RAG Chat Works
 
-- `public/world/beach-world-lite.spz`
-- `public/world/beach-world-main.spz`
+When a user asks a question, the `/api/chat` endpoint does not just forward the message to Gemini. It runs a 5-step pipeline:
 
-Source captures are still available in the original `World/` folder.
+1. **RetrievalStep** — fetches the full asset record, token metadata, and recent transaction history from SQLite
+2. **ContextStep** — builds a structured grounding object from the retrieved data
+3. **AugmentStep** — injects the context into Gemini's system instruction
+4. **ReasoningStep** — Gemini reasons strictly over the provided data (cannot invent values)
+5. **ResponseStep** — returns the reply with source citations and an agent trace
 
-## Controls
+Every response includes:
+```json
+{
+  "reply": "Based on the asset registry, the Gold Mine has 1000 tokens at $4,200 each...",
+  "sources": ["asset_registry", "token_ledger", "transaction_ledger"],
+  "agentTrace": "RetrievalAgent → fetched asset #1 → ContextBuilder → Gemini 2.5 Flash → synthesized",
+  "grounded": true
+}
+```
 
-Desktop / fine pointer:
+---
 
-- Click `Enter World`
-- `W`, `A`, `S`, `D` to move
-- Mouse look to steer
-- `E` near a stop to interact
-- `Esc` to release pointer lock
+## Tech Stack
 
-Mobile / coarse pointer:
+| Layer | Technology |
+|-------|------------|
+| Frontend | React 19, Vite 8, Three.js (R3F + Drei) |
+| Backend | Node.js 20, Express 5 |
+| Database | SQLite (better-sqlite3) |
+| AI | Google Gemini 2.5 Flash (free tier) |
+| Deployment | Vercel (frontend) + Railway (backend) |
 
-- Guided stop mode is used instead of free walking
-- Use the stop chips to jump to each viewpoint
+---
 
-## Fallback behavior
+## Getting Started
 
-The runtime uses these states:
+### Prerequisites
+- Node.js 20+
+- A free [Gemini API key](https://aistudio.google.com/apikey)
 
-1. Poster / loading state while the scene boots
-2. Interactive lite splat world
-3. High-detail splat upgrade when available
-4. Panorama fallback mode if splat loading fails
-
-If the main splat fails, the app remains on the lite splat.
-If both splats fail, the app still runs with the beach panorama and hotspot UI.
-
-## Local development
-
-Install dependencies:
+### Setup
 
 ```bash
+# 1. Clone and install
+git clone <repo-url>
+cd multi-asset-app
 npm install
+
+# 2. Configure environment
+cp .env.example .env
+# Edit .env and add your GEMINI_API_KEY
+
+# 3. Run full stack (API + frontend together)
+npm run dev:all
 ```
 
-Run the dev server:
+Open `http://localhost:5173` — the 3D world loads, assets are served from the live API, and every chat message goes through the RAG pipeline.
+
+### Individual commands
 
 ```bash
-npm run dev
+npm run dev:server   # API server only  → http://localhost:3001
+npm run dev          # Vite frontend only → http://localhost:5173
+npm run seed         # Re-seed the database
+npm run build        # Production build
 ```
 
-Build:
+---
 
+## API Reference
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/api/health` | Server status |
+| `GET` | `/api/assets` | All assets from registry |
+| `GET` | `/api/assets/:id` | Single asset detail |
+| `GET` | `/api/assets/:id/twin` | Digital twin (asset + token + activity) |
+| `POST` | `/api/chat` | RAG chat — grounded Gemini response |
+
+### POST /api/chat
+
+```json
+// Request
+{
+  "assetId": 1,
+  "message": "What is the token price?",
+  "history": []
+}
+
+// Response
+{
+  "reply": "Each of my 1,000 tokens is priced at $4,200...",
+  "sources": ["asset_registry", "token_ledger", "transaction_ledger"],
+  "agentTrace": "RetrievalAgent → ContextBuilder → Gemini 2.5 Flash",
+  "grounded": true,
+  "retrievedAt": "2025-03-30T18:00:00.000Z"
+}
+```
+
+---
+
+## Project Structure
+
+```
+multi-asset-app/
+├── src/                        # Frontend (React + Three.js)
+│   ├── App.jsx                 # Fetches assets from /api/assets
+│   ├── assets-data.js          # Static fallback (offline mode)
+│   └── components/
+│       ├── Scene3D.jsx         # 3D world, hotspots, camera rig
+│       └── GenieChat.jsx       # AI chat → /api/chat (RAG)
+│
+├── server/                     # Backend (Node.js + Express)
+│   ├── index.js                # Server entry, auto-seeds on boot
+│   ├── db.js                   # SQLite schema + connection
+│   ├── seed.js                 # Asset + token data seeder
+│   └── routes/
+│       ├── assets.js           # Asset registry endpoints
+│       └── chat.js             # RAG chat pipeline
+│
+├── public/                     # Static 3D assets and images
+├── .env.example                # Environment variable template
+├── vite.config.js              # Vite + /api proxy config
+└── package.json                # Scripts: dev:all, dev:server, seed
+```
+
+---
+
+## Deployment (Free)
+
+### Frontend → Vercel
 ```bash
 npm run build
+# Deploy the dist/ folder to Vercel
 ```
 
-Lint:
+### Backend → Railway
+1. Connect your GitHub repo to [Railway](https://railway.app)
+2. Set the start command: `node server/index.js`
+3. Add environment variable: `GEMINI_API_KEY=your_key`
+4. Railway auto-deploys on every push to `main`
 
-```bash
-npm run lint
-```
+---
 
-## Environment
-
-Create `.env` with:
-
-```bash
-VITE_GEMINI_API_KEY=your_key_here
-```
-
-Without a valid Gemini key, the beach world still loads, but Genie responses will fall back to a connection error message.
-
-## Performance expectations
-
-- The main SPZ scene is intended for desktop and laptop hardware first.
-- Mobile devices use the guided experience and should not be expected to match desktop detail or interaction smoothness.
-- The canvas runs with antialiasing disabled because Spark recommends that for splat rendering performance.
+*Built as a showcase of AI systems architecture — RAG pipelines, digital twin concepts, and RWA tokenization.*
